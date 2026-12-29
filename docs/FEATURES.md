@@ -16,11 +16,11 @@ Finicky v4（4.2 の安定版と、4.3・4.4 の試験版）の機能を一通�
 
 | 機能 | 対応 | メモ |
 |---|---|---|
-| `~/.finicky.js`、`~/.config/finicky.js`、`~/.config/finicky/finicky.js` | ○ | 同じ順で探す。場所の指定もできる |
+| `~/.finicky.js` / `.ts`、`~/.config/finicky.js` / `.ts`、`~/.config/finicky/finicky.js` / `.ts` | ○ | 同じ順で探す。場所の指定もできる |
 | `export default { ... }` | ○ | |
 | `module.exports = { ... }`（古い書き方） | ○ | 注意を出す |
 | `import type ...`、JSDoc の型 | ○ | 読み飛ばす |
-| TypeScript（`.ts`） | × | 型を外して `.js` にする |
+| TypeScript（`.ts`） | ○ | 型を外して動かす（型の検査はしない）。`enum` / `namespace` は未対応 |
 | 別ファイルの `import` | × | |
 | 保存したら自動で読み直す | ○ | 読めなければ前の設定を使い続ける |
 | 間違いの知らせ | ○ | 日本語で、どこが違うか（`handlers[2].browser` など）と行番号 |
@@ -63,7 +63,7 @@ Finicky v4（4.2 の安定版と、4.3・4.4 の試験版）の機能を一通�
 | `finicky.getSystemInfo()` | ○ |
 | `finicky.getPowerInfo()` | ○ |
 | `finicky.matchDomains()`（古い） | ○（注意を出す） |
-| `console.log / warn / error` | ○ 画面の「ログ」タブに出る |
+| `console.log / warn / error` | ○ ウィンドウの「ログ」に流れる |
 
 ## options
 
@@ -83,7 +83,7 @@ Finicky v4（4.2 の安定版と、4.3・4.4 の試験版）の機能を一通�
 | 設定ファイルを開く・Finder で表示・読み直す | ○ |
 | URL を試す（送り元・修飾キー・ウィンドウ名を指定できる） | ○ |
 | 設定ファイルの中身の表示 | ○ |
-| 振り分けとログの一覧 | ○ |
+| ログをウィンドウで流して見る（絞り込み・詳しいログ・コピー） | ○ 自分でアプリを開くと出る |
 | 既定のブラウザにする | ○ |
 | ログイン時に起動 | ○ |
 | 設定が読めないときに使うブラウザ | ○（このアプリ独自） |

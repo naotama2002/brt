@@ -73,7 +73,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         recent.submenu = recentMenu
         menu.addItem(recent)
 
-        menu.addItem(action("URL を試す・ログを見る…", #selector(openTester), key: "t"))
+        menu.addItem(action("ログを見る…", #selector(openLog), key: "l"))
+        menu.addItem(action("URL を試す…", #selector(openTester), key: "t"))
 
         menu.addItem(.separator())
 
@@ -146,8 +147,12 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         NSPasteboard.general.setString(url, forType: .string)
     }
 
+    @objc private func openLog() {
+        app.showTester(tab: .log)
+    }
+
     @objc private func openTester() {
-        app.showTester()
+        app.showTester(tab: .tryURL)
     }
 
     @objc private func openConfig() {

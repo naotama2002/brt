@@ -2,7 +2,14 @@ import AppKit
 import RouterCore
 import SwiftUI
 
-/// 「URL を試す」「設定ファイル」「ログ」の画面。
+/// 画面のタブ。
+enum TesterTab: Hashable {
+    case log
+    case tryURL
+    case config
+}
+
+/// 「ログ」「URL を試す」「設定ファイル」の画面。
 final class TesterWindowController: NSWindowController, NSWindowDelegate {
     private let model: TesterModel
     private var hasBeenShown = false
@@ -25,8 +32,11 @@ final class TesterWindowController: NSWindowController, NSWindowDelegate {
         nil
     }
 
-    func show() {
+    func show(tab: TesterTab? = nil) {
         guard let window else { return }
+        if let tab {
+            model.tab = tab
+        }
         if !hasBeenShown {
             window.center()
             hasBeenShown = true
@@ -64,6 +74,10 @@ final class TesterModel: ObservableObject {
     @Published var openInBackgroundByDefault = false
     @Published var result: TestResult?
     @Published var customPath: String
+    @Published var tab: TesterTab = .log
+    @Published var showDebug = false
+    @Published var autoScroll = true
+    @Published var filterText = ""
 
     init(app: AppDelegate) {
         self.app = app
@@ -165,13 +179,16 @@ struct TesterView: View {
     @ObservedObject var activity: ActivityLog
 
     var body: some View {
-        TabView {
-            tryTab
-                .tabItem { Text("URL を試す") }
-            configTab
-                .tabItem { Text("設定ファイル") }
+        TabView(selection: $model.tab) {
             logTab
                 .tabItem { Text("ログ") }
+                .tag(TesterTab.log)
+            tryTab
+                .tabItem { Text("URL を試す") }
+                .tag(TesterTab.tryURL)
+            configTab
+                .tabItem { Text("設定ファイル") }
+                .tag(TesterTab.config)
         }
         .padding()
         .frame(minWidth: 640, minHeight: 520)
@@ -356,61 +373,105 @@ struct TesterView: View {
 
     // MARK: - ログ
 
+    private var visibleMessages: [LogEntry] {
+        let filter = model.filterText.trimmingCharacters(in: .whitespaces).lowercased()
+        return activity.messages.filter { entry in
+            (model.showDebug || entry.level != .debug) &&
+                (filter.isEmpty || entry.message.lowercased().contains(filter))
+        }
+    }
+
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss.SSS"
+        return formatter
+    }()
+
+    static func line(_ entry: LogEntry) -> String {
+        "\(timeFormatter.string(from: entry.date))  [\(entry.level.label)]  \(entry.message)"
+    }
+
     private var logTab: some View {
         VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                TextField("絞り込み", text: $model.filterText)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 240)
+                Toggle("詳しいログも出す", isOn: $model.showDebug)
+                Toggle("新しいログへ自動で移動", isOn: $model.autoScroll)
+                Spacer()
+                Button("コピー") {
+                    let text = visibleMessages.map(Self.line).joined(separator: "\n")
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                }
+                Button("消去") { activity.clear() }
+            }
+
+            ScrollViewReader { proxy in
+                ScrollView([.vertical, .horizontal]) {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        let messages = visibleMessages
+                        if messages.isEmpty {
+                            Text("まだログはありません。リンクを開くと、ここに流れます。")
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(messages) { entry in
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Text(Self.timeFormatter.string(from: entry.date))
+                                    .foregroundStyle(.secondary)
+                                Text(entry.level.label)
+                                    .foregroundStyle(Self.color(for: entry.level))
+                                    .frame(width: 56, alignment: .leading)
+                                Text(entry.message)
+                                    .foregroundStyle(entry.level == .debug ? Color.secondary : Color.primary)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            .font(.system(.callout, design: .monospaced))
+                            .textSelection(.enabled)
+                            .id(entry.id)
+                        }
+                        Color.clear
+                            .frame(height: 1)
+                            .id("bottom")
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .background(Color(nsColor: .textBackgroundColor))
+                .border(Color(nsColor: .separatorColor))
+                .onAppear {
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
+                .onChange(of: activity.messages.count) {
+                    if model.autoScroll {
+                        proxy.scrollTo("bottom", anchor: .bottom)
+                    }
+                }
+            }
+
             HStack {
-                Text("振り分け")
-                    .font(.headline)
+                if let path = app.config.path {
+                    Text(path.path.replacingOccurrences(of: app.home.path, with: "~"))
+                        .font(.system(.caption, design: .monospaced))
+                    if let summary = app.config.summary {
+                        Text("ルール \(summary.handlers) 件・書き換え \(summary.rewrites) 件")
+                            .font(.caption)
+                    }
+                }
+                if app.config.error != nil {
+                    Text("設定にエラーがあります（設定ファイルのタブを見てください）")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
                 Spacer()
                 if FileManager.default.fileExists(atPath: ActivityLog.requestLogFile.path) {
                     Button("記録ファイルを Finder で表示") {
                         NSWorkspace.shared.activateFileViewerSelecting([ActivityLog.requestLogFile])
                     }
-                }
-                Button("消去") { activity.clear() }
-            }
-            List(activity.records) { record in
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text(record.date.formatted(date: .omitted, time: .standard))
-                            .foregroundStyle(.secondary)
-                        Text((record.openerName.map { "\($0) → " } ?? "") + record.browser)
-                        Text(record.rule)
-                            .foregroundStyle(.secondary)
-                    }
-                    Text(record.finalURL)
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                    if record.originalURL != record.finalURL {
-                        Text("元: \(record.originalURL)")
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                    }
-                    if let problem = record.problem {
-                        Text(problem)
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                    }
+                    .font(.caption)
                 }
             }
-            .frame(minHeight: 180)
-
-            Text("設定の console.log とお知らせ")
-                .font(.headline)
-            List(activity.messages) { entry in
-                HStack(alignment: .firstTextBaseline) {
-                    Text(entry.date.formatted(date: .omitted, time: .standard))
-                        .foregroundStyle(.secondary)
-                    Text(entry.level.label)
-                        .foregroundStyle(Self.color(for: entry.level))
-                        .frame(width: 60, alignment: .leading)
-                    Text(entry.message)
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                }
-            }
-            .frame(minHeight: 140)
         }
         .padding(.vertical, 8)
     }

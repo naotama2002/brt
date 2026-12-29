@@ -16,6 +16,6 @@
 - アプリにする: `./scripts/build-app.sh`（`INSTALL=1` で ~/Applications に入れて起動、`SIGN_IDENTITY` で署名を指定）
 
 ## 構成
-- `js/runtime.js`: JavaScriptCore で動かす部分。URL / URLSearchParams の実装（JSC にないため）、ワイルドカード、rewrite / handlers の評価、finicky.* 関数。
+- `js/runtime.js`: JavaScriptCore で動かす部分。URL / URLSearchParams の実装（JSC にないため）、TypeScript の型外し（同じ長さの空白に置き換える。node の stripTypeScriptTypes と同じ結果になることをテストで確かめる）、ワイルドカード、rewrite / handlers の評価、finicky.* 関数。
 - `Sources/RouterCore`: AppKit を使わない中核。`RouterEngine`（JSC）、`ConfigLocator`、`ProfileResolver`、`LaunchPlanner`。変更したらテストを足す。
 - `Sources/BrowserRouter`: メニューバーアプリ。`AppDelegate` が URL の受け取り（kAEGetURL）と振り分け、`Launcher` が /usr/bin/open で起動。

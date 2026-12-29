@@ -1225,14 +1225,534 @@
     });
   }
 
+  // ---------------------------------------------------------------------------
+  // TypeScript の型を外す（設定ファイルが .ts のとき）
+  //
+  // 型の部分を同じ長さの空白に置き換えるので、行と桁の位置は変わらない。
+  // Finicky の設定で使う書き方（引数・戻り値・変数の型、import type、type / interface、
+  // satisfies、as、!）に対応する。enum や namespace など、実行時の意味を持つ書き方には対応しない。
+  // ---------------------------------------------------------------------------
+
+  const PUNCTUATORS = [
+    ">>>=", "...", "===", "!==", "**=", "<<=", ">>=", ">>>", "&&=", "||=", "??=",
+    "=>", "==", "!=", "<=", ">=", "&&", "||", "??", "?.", "++", "--", "+=", "-=", "*=", "/=", "%=",
+    "&=", "|=", "^=", "**", "<<", ">>",
+  ];
+  const REGEX_AFTER_WORDS = ["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"];
+  const EXPRESSION_KEYWORDS = REGEX_AFTER_WORDS.concat(["if", "for", "while", "switch", "with", "catch", "function", "const", "let", "var", "import", "export", "class", "extends"]);
+
+  function tsError(message, source, offset) {
+    const line = source.slice(0, offset).split("\n").length;
+    return new Error(line + " 行目: " + message);
+  }
+
+  function skipQuoted(source, index) {
+    const quote = source[index];
+    let i = index + 1;
+    while (i < source.length) {
+      const ch = source[i];
+      if (ch === "\\") {
+        i += 2;
+        continue;
+      }
+      if (ch === quote) return i + 1;
+      if (ch === "\n") break;
+      i++;
+    }
+    throw tsError("文字列が閉じていません", source, index);
+  }
+
+  function skipTemplate(source, index) {
+    let i = index + 1;
+    while (i < source.length) {
+      const ch = source[i];
+      if (ch === "\\") {
+        i += 2;
+        continue;
+      }
+      if (ch === "`") return i + 1;
+      if (ch === "$" && source[i + 1] === "{") {
+        i += 2;
+        let depth = 1;
+        while (i < source.length && depth > 0) {
+          const inner = source[i];
+          if (inner === "'" || inner === '"') {
+            i = skipQuoted(source, i);
+            continue;
+          }
+          if (inner === "`") {
+            i = skipTemplate(source, i);
+            continue;
+          }
+          if (inner === "{") depth++;
+          if (inner === "}") depth--;
+          i++;
+        }
+        continue;
+      }
+      i++;
+    }
+    throw tsError("テンプレート文字列が閉じていません", source, index);
+  }
+
+  function tokenize(source) {
+    const tokens = [];
+    let i = 0;
+    let last = null;
+    const push = function (type, start, end) {
+      const token = { type: type, value: source.slice(start, end), start: start, end: end };
+      tokens.push(token);
+      if (type !== "space" && type !== "comment") last = token;
+    };
+    while (i < source.length) {
+      const ch = source[i];
+      if (/\s/.test(ch)) {
+        let j = i + 1;
+        while (j < source.length && /\s/.test(source[j])) j++;
+        push("space", i, j);
+        i = j;
+        continue;
+      }
+      if (ch === "/" && source[i + 1] === "/") {
+        let j = source.indexOf("\n", i);
+        if (j < 0) j = source.length;
+        push("comment", i, j);
+        i = j;
+        continue;
+      }
+      if (ch === "/" && source[i + 1] === "*") {
+        const close = source.indexOf("*/", i + 2);
+        if (close < 0) throw tsError("コメントが閉じていません", source, i);
+        push("comment", i, close + 2);
+        i = close + 2;
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        const j = skipQuoted(source, i);
+        push("string", i, j);
+        i = j;
+        continue;
+      }
+      if (ch === "`") {
+        const j = skipTemplate(source, i);
+        push("template", i, j);
+        i = j;
+        continue;
+      }
+      if (ch === "/") {
+        const regexAllowed =
+          last === null ||
+          (last.type === "punct" && [")", "]", "}"].indexOf(last.value) < 0) ||
+          (last.type === "ident" && REGEX_AFTER_WORDS.indexOf(last.value) >= 0);
+        if (regexAllowed) {
+          let j = i + 1;
+          let inClass = false;
+          while (j < source.length) {
+            const c = source[j];
+            if (c === "\\") {
+              j += 2;
+              continue;
+            }
+            if (c === "\n") throw tsError("正規表現が閉じていません", source, i);
+            if (c === "[") inClass = true;
+            else if (c === "]") inClass = false;
+            else if (c === "/" && !inClass) break;
+            j++;
+          }
+          j++;
+          while (j < source.length && /[a-z]/i.test(source[j])) j++;
+          push("regex", i, j);
+          i = j;
+          continue;
+        }
+      }
+      if (/[A-Za-z_$\u0080-\uFFFF]/.test(ch)) {
+        let j = i + 1;
+        while (j < source.length && /[A-Za-z0-9_$\u0080-\uFFFF]/.test(source[j])) j++;
+        push("ident", i, j);
+        i = j;
+        continue;
+      }
+      if (/[0-9]/.test(ch) || (ch === "." && /[0-9]/.test(source[i + 1] || ""))) {
+        let j = i + 1;
+        while (j < source.length) {
+          const c = source[j];
+          if (/[0-9A-Za-z_.]/.test(c)) {
+            j++;
+          } else if ((c === "+" || c === "-") && /[eE]/.test(source[j - 1]) && !/^0[xX]/.test(source.slice(i, j))) {
+            j++;
+          } else {
+            break;
+          }
+        }
+        push("number", i, j);
+        i = j;
+        continue;
+      }
+      let matched = ch;
+      for (const candidate of PUNCTUATORS) {
+        if (source.startsWith(candidate, i)) {
+          matched = candidate;
+          break;
+        }
+      }
+      if (matched === "?." && /[0-9]/.test(source[i + 2] || "")) matched = "?";
+      push("punct", i, i + matched.length);
+      i += matched.length;
+    }
+    return tokens;
+  }
+
+  function stripTypeScript(source) {
+    const all = tokenize(source);
+    const tokens = all.filter(function (token) {
+      return token.type !== "space" && token.type !== "comment";
+    });
+    const count = tokens.length;
+    const blanked = new Array(count).fill(false);
+    const at = function (index) {
+      return index >= 0 && index < count ? tokens[index] : null;
+    };
+    const value = function (index) {
+      const token = at(index);
+      return token ? token.value : "";
+    };
+    const isIdent = function (index, name) {
+      const token = at(index);
+      return Boolean(token && token.type === "ident" && (name === undefined || token.value === name));
+    };
+    const newlineBetween = function (a, b) {
+      const first = at(a);
+      const second = at(b);
+      if (!first || !second) return true;
+      return source.slice(first.end, second.start).indexOf("\n") >= 0;
+    };
+    const blank = function (from, to) {
+      for (let k = from; k <= to && k < count; k++) blanked[k] = true;
+    };
+
+    // 対応するかっこ
+    const closeOf = new Array(count).fill(-1);
+    const stack = [];
+    const pairs = { ")": "(", "]": "[", "}": "{" };
+    for (let k = 0; k < count; k++) {
+      const v = tokens[k].type === "punct" ? tokens[k].value : "";
+      if (v === "(" || v === "[" || v === "{") {
+        stack.push(k);
+      } else if (v === ")" || v === "]" || v === "}") {
+        const open = stack.pop();
+        if (open === undefined || tokens[open].value !== pairs[v]) {
+          throw tsError("かっこの対応が取れません", source, tokens[k].start);
+        }
+        closeOf[open] = k;
+      }
+    }
+    if (stack.length > 0) throw tsError("かっこが閉じていません", source, tokens[stack[stack.length - 1]].start);
+
+    const isExpressionEnd = function (index) {
+      const token = at(index);
+      if (!token) return false;
+      if (token.type === "ident") return EXPRESSION_KEYWORDS.indexOf(token.value) < 0;
+      if (token.type === "string" || token.type === "number" || token.type === "template" || token.type === "regex") return true;
+      return token.type === "punct" && (token.value === ")" || token.value === "]" || token.value === "}");
+    };
+
+    const TYPE_PREFIX_WORDS = ["keyof", "typeof", "readonly", "unique", "infer", "new", "asserts", "is"];
+    const isTypeEnd = function (index) {
+      const token = at(index);
+      if (!token) return false;
+      if (token.type === "ident") return TYPE_PREFIX_WORDS.indexOf(token.value) < 0;
+      if (token.type === "string" || token.type === "number" || token.type === "template") return true;
+      return token.type === "punct" && [")", "]", "}", ">", ">>", ">>>"].indexOf(token.value) >= 0;
+    };
+
+    // start から始まる型の、最後のトークンの位置を返す（limit より手前で止まる）
+    const scanType = function (start, limit) {
+      let k = start;
+      let angle = 0;
+      let last = start - 1;
+      let typeStartParen = false;
+      while (k < count && k < limit) {
+        const token = tokens[k];
+        const v = token.type === "punct" ? token.value : null;
+        if (angle === 0 && k > start) {
+          const previousEndsType = isTypeEnd(last);
+          if (previousEndsType) {
+            const continues =
+              v === "|" || v === "&" || v === "." || v === "[" || v === "<" || isIdent(k, "extends") || isIdent(k, "is") ||
+              (v === "=>" && typeStartParen && value(last) === ")");
+            if (!continues) break;
+            if (v === "[" && closeOf[k] === k + 1) {
+              last = k + 1;
+              k += 2;
+              continue;
+            }
+          }
+        }
+        if (v === "(" || v === "[" || v === "{") {
+          typeStartParen = v === "(" && (k === start || ["|", "&", "=>", "<", ","].indexOf(value(k - 1)) >= 0 || isTypeEnd(k - 1) === false);
+          const close = closeOf[k];
+          last = close;
+          k = close + 1;
+          continue;
+        }
+        if (v === "<") angle++;
+        else if (v === ">") angle--;
+        else if (v === ">>") angle -= 2;
+        else if (v === ">>>") angle -= 3;
+        else if (angle === 0 && (v === "," || v === ";" || v === ")" || v === "]" || v === "}" || v === "=" || v === "?" || v === ":")) break;
+        if (angle < 0) break;
+        last = k;
+        k++;
+      }
+      return last;
+    };
+
+    const isStatementStart = function (index) {
+      if (index === 0) return true;
+      const previous = value(index - 1);
+      if (previous === ";" || previous === "{" || previous === "}") return true;
+      return newlineBetween(index - 1, index) && isExpressionEnd(index - 1);
+    };
+
+    // 型の宣言の終わり（; まで、または型が終わった行の終わりまで）
+    const declarationEnd = function (startOfType) {
+      const end = scanType(startOfType, count);
+      return value(end + 1) === ";" ? end + 1 : end;
+    };
+
+    for (let k = 0; k < count; k++) {
+      if (blanked[k]) continue;
+      const token = tokens[k];
+
+      if (token.type === "ident") {
+        // import type ... from "..."
+        if (token.value === "import" && isIdent(k + 1, "type") && isStatementStart(k)) {
+          let j = k + 2;
+          while (j < count && !(isIdent(j, "from") && at(j + 1) && at(j + 1).type === "string")) j++;
+          let end = j + 1;
+          if (value(end + 1) === ";") end++;
+          blank(k, end);
+          continue;
+        }
+        // import { type A, b } の type A
+        if (token.value === "type" && (value(k - 1) === "{" || value(k - 1) === ",") && isIdent(k + 1) && !isIdent(k + 1, "as")) {
+          let end = k + 1;
+          if (isIdent(end + 1, "as")) end += 2;
+          if (value(end + 1) === ",") end++;
+          blank(k, end);
+          continue;
+        }
+        const exported = value(k - 1) === "export" && isStatementStart(k - 1);
+        // type A = ...
+        if (token.value === "type" && isIdent(k + 1) && (value(k + 2) === "=" || value(k + 2) === "<") && (exported || isStatementStart(k))) {
+          let j = k + 2;
+          if (value(j) === "<") {
+            let angle = 0;
+            for (; j < count; j++) {
+              if (value(j) === "<") angle++;
+              if (value(j) === ">") angle--;
+              if (value(j) === ">>") angle -= 2;
+              if (angle <= 0) break;
+            }
+            j++;
+          }
+          if (value(j) !== "=") throw tsError("type の書き方が読めません", source, token.start);
+          blank(exported ? k - 1 : k, declarationEnd(j + 1));
+          continue;
+        }
+        // export type { A }
+        if (token.value === "type" && exported && value(k + 1) === "{") {
+          let end = closeOf[k + 1];
+          if (isIdent(end + 1, "from")) end += 2;
+          if (value(end + 1) === ";") end++;
+          blank(k - 1, end);
+          continue;
+        }
+        // interface A { ... }
+        if (token.value === "interface" && isIdent(k + 1) && (exported || isStatementStart(k))) {
+          let j = k + 2;
+          while (j < count && value(j) !== "{") j++;
+          let end = closeOf[j];
+          if (value(end + 1) === ";") end++;
+          blank(exported ? k - 1 : k, end);
+          continue;
+        }
+        // declare ...
+        if (token.value === "declare" && isStatementStart(k) && isIdent(k + 1)) {
+          let j = k + 1;
+          while (j < count && value(j) !== ";" && !(value(j) === "{" )) j++;
+          const end = value(j) === "{" ? closeOf[j] : j;
+          blank(k, end);
+          continue;
+        }
+        if ((token.value === "enum" || token.value === "namespace" || token.value === "module") && isIdent(k + 1) && isStatementStart(k)) {
+          throw tsError(token.value + " には対応していません", source, token.start);
+        }
+        if (token.value === "abstract" && isIdent(k + 1, "class")) {
+          throw tsError("abstract class には対応していません", source, token.start);
+        }
+        // x as T / x satisfies T
+        if ((token.value === "as" || token.value === "satisfies") && (blanked[k - 1] || isExpressionEnd(k - 1)) && at(k + 1)) {
+          const next = at(k + 1);
+          const startsType =
+            next.type === "ident" || next.type === "string" || next.type === "number" ||
+            (next.type === "punct" && ["{", "[", "(", "<"].indexOf(next.value) >= 0);
+          if (startsType) {
+            blank(k, scanType(k + 1, count));
+            continue;
+          }
+        }
+        // const a: T = ... / let a!: T
+        if ((token.value === "const" || token.value === "let" || token.value === "var") && at(k + 1)) {
+          let j = k + 1;
+          if (value(j) === "{" || value(j) === "[") {
+            j = closeOf[j];
+          }
+          if (value(j + 1) === "!" && value(j + 2) === ":") {
+            blank(j + 1, j + 1);
+            j++;
+          }
+          if (value(j + 1) === ":") {
+            blank(j + 1, scanType(j + 2, count));
+          }
+          continue;
+        }
+      }
+
+      // f<T>(...) / new Map<K, V>() の型引数
+      if (token.type === "punct" && token.value === "<" && isIdent(k - 1) && isExpressionEnd(k - 1)) {
+        let angle = 0;
+        let j = k;
+        let ok = true;
+        for (; j < count; j++) {
+          const t = tokens[j];
+          const v = t.type === "punct" ? t.value : null;
+          if (v === "<") angle++;
+          else if (v === ">") angle--;
+          else if (v === ">>") angle -= 2;
+          else if (v === ">>>") angle -= 3;
+          else if (v === "(" || v === "[" || v === "{") {
+            j = closeOf[j];
+            continue;
+          } else if (v !== null && [",", ".", "|", "&", ":", ";", "?", "=>"].indexOf(v) < 0) {
+            ok = false;
+            break;
+          } else if (t.type === "regex" || t.type === "template") {
+            ok = false;
+            break;
+          }
+          if (angle <= 0) break;
+        }
+        if (ok && angle === 0 && value(j + 1) === "(") {
+          blank(k, j);
+          k = j;
+          continue;
+        }
+      }
+
+      if (token.type === "punct" && token.value === "!" && isExpressionEnd(k - 1) && !newlineBetween(k - 1, k)) {
+        // 非 null の印 x!
+        const next = value(k + 1);
+        if (next !== "=" && next !== "==") {
+          blank(k, k);
+          continue;
+        }
+      }
+
+      if (token.type === "punct" && token.value === "(") {
+        const close = closeOf[k];
+        let isParams = false;
+        let returnTypeEnd = -1;
+        const previous = at(k - 1);
+        const previousWord = previous && previous.type === "ident" ? previous.value : null;
+
+        if (value(close + 1) === "=>") {
+          isParams = true;
+        } else if (value(close + 1) === ":") {
+          const end = scanType(close + 2, count);
+          const after = value(end + 1);
+          if (after === "=>") {
+            isParams = true;
+            returnTypeEnd = end;
+          } else if (after === "{" && previousWord && ["if", "for", "while", "switch", "with", "catch"].indexOf(previousWord) < 0) {
+            isParams = true;
+            returnTypeEnd = end;
+          }
+        } else if (value(close + 1) === "{" && previousWord && ["if", "for", "while", "switch", "with"].indexOf(previousWord) < 0) {
+          isParams = true;
+        }
+        if (previousWord === "function" || (isIdent(k - 2, "function") && previousWord)) {
+          isParams = true;
+        }
+
+        if (isParams) {
+          let inDefault = false;
+          let j = k + 1;
+          // function f(this: Window, ...) の this
+          if (isIdent(j, "this") && value(j + 1) === ":") {
+            let end = scanType(j + 2, close);
+            if (value(end + 1) === ",") end++;
+            blank(j, end);
+            j = end + 1;
+          }
+          while (j < close) {
+            const v = value(j);
+            if (blanked[j]) {
+              j++;
+              continue;
+            }
+            if (v === "(" || v === "[" || v === "{") {
+              j = closeOf[j] + 1;
+              continue;
+            }
+            if (v === ",") {
+              inDefault = false;
+            } else if (v === "=") {
+              inDefault = true;
+            } else if (!inDefault && v === "?" && value(j + 1) === ":") {
+              blank(j, j);
+            } else if (!inDefault && v === ":") {
+              const end = scanType(j + 1, close);
+              blank(j, end);
+              j = end + 1;
+              continue;
+            }
+            j++;
+          }
+          if (returnTypeEnd >= 0) blank(close + 1, returnTypeEnd);
+        }
+      }
+    }
+
+    // 型の部分を空白にする（改行は残す）
+    let output = "";
+    let cursor = 0;
+    for (let k = 0; k < count; k++) {
+      if (!blanked[k]) continue;
+      let from = tokens[k].start;
+      let to = tokens[k].end;
+      // 続けて消すトークンのあいだの空白やコメントもまとめて消す
+      while (k + 1 < count && blanked[k + 1]) {
+        k++;
+        to = tokens[k].end;
+      }
+      output += source.slice(cursor, from) + source.slice(from, to).replace(/[^\n]/g, " ");
+      cursor = to;
+    }
+    output += source.slice(cursor);
+    return output;
+  }
+
   function keepNewlines(text) {
     return text.replace(/[^\n]/g, "");
   }
 
   // ES モジュールの書き方（import / export）を、JavaScriptCore でそのまま動く形に直す。
   // 行番号がずれないよう、消した部分の改行は残す。
-  function prepareSource(text) {
+  function prepareSource(text, isTypeScript) {
     let source = String(text).replace(/^\uFEFF/, "").replace(/^#![^\n]*/, "");
+    if (isTypeScript) source = stripTypeScript(source);
     // 型のためだけの import（import type ... や finicky.d.ts の読み込み）は消してよい
     source = source.replace(/^[ \t]*import\s+type\s+[\w$*\s,{}]+?\s+from\s*["'][^"'\n]*["'][ \t]*;?/gm, keepNewlines);
     source = source.replace(/^[ \t]*import\s+[\w$*\s,{}]+?\s+from\s*["'][^"'\n]*\.d\.ts["'][ \t]*;?/gm, keepNewlines);
@@ -1258,6 +1778,7 @@
     summary: summary,
     route: route,
     // テスト用
+    stripTypeScript: stripTypeScript,
     matchWildcard: matchWildcard,
     autodetectAppType: autodetectAppType,
   };

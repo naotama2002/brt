@@ -40,6 +40,8 @@ public final class RouterEngine {
 
     private var context: JSContext?
     private var lastException: String?
+    /// 行番号を出すのは、設定ファイルの中で起きたエラーだけ（内部のスクリプトの行番号は役に立たない）。
+    private var currentFileName: String?
 
     public var isLoaded: Bool { context != nil }
 
@@ -47,21 +49,29 @@ public final class RouterEngine {
         self.host = host
     }
 
-    /// 設定ファイルの中身を読み込む。失敗したら、前に読み込んだ設定はそのまま残る。
+    /// 設定ファイルの中身を読み込む。fileName が .ts なら TypeScript の型を外してから動かす。
+    /// 失敗したら、前に読み込んだ設定はそのまま残る。
     public func load(source: String, fileName: String = "finicky.js") throws {
-        if fileName.lowercased().hasSuffix(".ts") {
-            throw ConfigLoadError(
-                "TypeScript の設定ファイル（\(fileName)）にはまだ対応していません。型の書き込みを外して .js にしてください。"
-            )
+        let previousFileName = currentFileName
+        currentFileName = (fileName as NSString).lastPathComponent
+        let context: JSContext
+        do {
+            context = try makeContext()
+        } catch {
+            currentFileName = previousFileName
+            throw error
+        }
+        let router = context.objectForKeyedSubscript("__router")!
+        var succeeded = false
+        defer {
+            if !succeeded { currentFileName = previousFileName }
         }
 
-        let context = try makeContext()
-        let router = context.objectForKeyedSubscript("__router")!
-
         lastException = nil
-        let prepared = router.invokeMethod("prepareSource", withArguments: [source])
+        let isTypeScript = ["ts", "mts", "cts"].contains((fileName as NSString).pathExtension.lowercased())
+        let prepared = router.invokeMethod("prepareSource", withArguments: [source, isTypeScript])
         if let exception = takeException() {
-            throw ConfigLoadError(exception)
+            throw ConfigLoadError("\(fileName): \(exception)")
         }
         guard let preparedSource = prepared?.toString() else {
             throw ConfigLoadError("設定ファイルを読む準備ができませんでした")
@@ -92,6 +102,7 @@ public final class RouterEngine {
         let options = try decode(ConfigOptions.self, from: router.invokeMethod("options", withArguments: []))
         let summary = try decode(ConfigSummary.self, from: router.invokeMethod("summary", withArguments: []))
 
+        succeeded = true
         self.context = context
         self.options = options
         self.summary = summary
@@ -138,7 +149,7 @@ public final class RouterEngine {
         }
         context.name = "ブラウザ振り分けの設定"
         context.exceptionHandler = { [weak self] _, exception in
-            self?.lastException = Self.describe(exception)
+            self?.lastException = Self.describe(exception, configFileName: self?.currentFileName)
         }
 
         installNative(in: context)
@@ -201,7 +212,7 @@ public final class RouterEngine {
         return lastException
     }
 
-    private static func describe(_ exception: JSValue?) -> String {
+    private static func describe(_ exception: JSValue?, configFileName: String?) -> String {
         guard let exception else { return "不明なエラー" }
         var message = exception.toString() ?? "不明なエラー"
         if exception.isObject, let inner = exception.objectForKeyedSubscript("message"), inner.isString {
@@ -211,7 +222,12 @@ public final class RouterEngine {
                 message = "\(nameText): \(message)"
             }
         }
-        if let line = exception.objectForKeyedSubscript("line"), line.isNumber {
+        var source = ""
+        if let url = exception.objectForKeyedSubscript("sourceURL"), url.isString, let text = url.toString() {
+            source = (text as NSString).lastPathComponent
+        }
+        if let configFileName, source == configFileName,
+           let line = exception.objectForKeyedSubscript("line"), line.isNumber {
             message = "\(line.toInt32()) 行目: \(message)"
         }
         return message

@@ -22,7 +22,7 @@ final class ActivityLog: ObservableObject {
     var writesRequestsToFile = false
 
     private let maxRecords = 200
-    private let maxMessages = 500
+    private let maxMessages = 2_000
 
     static var logDirectory: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -41,12 +41,22 @@ final class ActivityLog: ObservableObject {
         if writesRequestsToFile {
             appendToFile(record)
         }
+        var text = "開く: \(record.finalURL) → \(record.browser)（\(record.rule)"
+        if let opener = record.openerName, !opener.isEmpty {
+            text += "、送り元 \(opener)"
+        }
+        text += "）"
+        if record.originalURL != record.finalURL {
+            text += "　元の URL: \(record.originalURL)"
+        }
+        add(LogEntry(date: record.date, level: .info, message: text))
     }
 
+    /// ログは古い順に並べる（画面では下が新しい）。
     func add(_ entry: LogEntry) {
-        messages.insert(entry, at: 0)
+        messages.append(entry)
         if messages.count > maxMessages {
-            messages.removeLast(messages.count - maxMessages)
+            messages.removeFirst(messages.count - maxMessages)
         }
     }
 

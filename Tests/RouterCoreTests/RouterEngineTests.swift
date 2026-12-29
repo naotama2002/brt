@@ -173,10 +173,28 @@ final class RouterEngineTests: XCTestCase {
         XCTAssertThrowsError(try engine.route(url: "https://a.com/", opener: nil))
     }
 
-    func testTypeScriptIsRejectedClearly() {
+    func testTypeScriptConfig() throws {
+        let engine = try engine("""
+        import type { FinickyConfig } from "/Applications/Finicky.app/Contents/Resources/finicky.d.ts";
+
+        type Name = "Firefox" | "Safari";
+        const pick = (url: URL, { opener }: { opener: { bundleId: string } | null }): Name =>
+          opener?.bundleId === "com.apple.mail" ? "Firefox" : "Safari";
+
+        export default {
+          defaultBrowser: "Safari",
+          handlers: [{ match: (url: URL) => url.hostname.endsWith(".jp"), browser: pick }],
+        } satisfies FinickyConfig;
+        """, file: "finicky.ts")
+        let mail = OpenerInfo(name: "メール", bundleId: "com.apple.mail", path: "/System/Applications/Mail.app")
+        XCTAssertEqual(try engine.route(url: "https://a.jp/", opener: mail).browser.name, "Firefox")
+        XCTAssertEqual(try engine.route(url: "https://a.jp/", opener: nil).browser.name, "Safari")
+    }
+
+    func testTypeScriptUnsupportedSyntaxHasLineNumber() {
         let engine = RouterEngine(host: StubHost())
-        XCTAssertThrowsError(try engine.load(source: "export default { defaultBrowser: \"Safari\" };", fileName: "finicky.ts")) { error in
-            XCTAssertTrue(error.localizedDescription.contains("TypeScript"))
+        XCTAssertThrowsError(try engine.load(source: "const a = 1;\nenum Color { Red }\nexport default { defaultBrowser: \"Safari\" };", fileName: "finicky.ts")) { error in
+            XCTAssertTrue(error.localizedDescription.contains("2 行目"), error.localizedDescription)
         }
     }
 

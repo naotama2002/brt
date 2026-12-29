@@ -49,7 +49,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     // MARK: - 起動
 
+    /// ログイン項目として起動したか（そのときはウィンドウを出さない）。
+    private var launchedAsLoginItem = false
+
     func applicationWillFinishLaunching(_ notification: Notification) {
+        if let event = NSAppleEventManager.shared().currentAppleEvent,
+           event.eventID == AEEventID(kAEOpenApplication),
+           event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem) {
+            launchedAsLoginItem = true
+        }
         // 起動のきっかけになった URL も受け取れるよう、起動が終わる前に受け口を用意する
         NSAppleEventManager.shared().setEventHandler(
             self,
@@ -69,6 +77,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         pendingRequests.removeAll()
         for request in requests {
             handle(urlString: request.url, opener: request.opener, openInBackgroundByDefault: request.background)
+        }
+
+        // 自分で開いたとき（リンクを受け取るためでも、ログイン時でもないとき）は、Finicky と同じくウィンドウを出す
+        if !receivedURLBeforeLaunch && !launchedAsLoginItem {
+            showTester()
         }
     }
 
@@ -162,6 +175,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     // MARK: - 振り分けて開く
 
     func handle(urlString: String, opener: OpenerInfo?, openInBackgroundByDefault: Bool) {
+        activity.note(.debug, "受け取りました: \(urlString)")
+        if let opener {
+            var detail = "送り元: \(opener.name)（\(opener.bundleId)）"
+            if let title = opener.windowTitle {
+                detail += " ウィンドウ「\(title)」"
+            }
+            activity.note(.debug, detail)
+        }
+        let keys = host.modifierKeys()
+        let pressed = [(keys.shift, "⇧"), (keys.control, "⌃"), (keys.option, "⌥"), (keys.command, "⌘"), (keys.capsLock, "⇪"), (keys.fn, "fn")]
+            .filter { $0.0 }.map { $0.1 }
+        if !pressed.isEmpty {
+            activity.note(.debug, "押していた修飾キー: \(pressed.joined())")
+        }
+
         var target: BrowserTarget
         var finalURL = urlString
         var rule: String
@@ -229,6 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             return
         }
 
+        activity.note(.debug, "実行: \(LaunchPlanner.commandLine(arguments))")
         Launcher.run(arguments: arguments) { [weak self] failure in
             guard let self else { return }
             self.lastLaunchProblem = failure
@@ -394,10 +423,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     // MARK: - 画面
 
-    func showTester() {
+    func showTester(tab: TesterTab? = nil) {
         if tester == nil {
             tester = TesterWindowController(app: self)
         }
-        tester?.show()
+        tester?.show(tab: tab)
     }
 }

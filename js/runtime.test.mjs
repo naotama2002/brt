@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+import * as nodeModule from "node:module";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const runtimeSource = fs.readFileSync(path.join(here, "runtime.js"), "utf8");
@@ -25,10 +26,10 @@ function makeContext(nativeOverrides = {}) {
   return { context, logs };
 }
 
-function load(configText, nativeOverrides) {
+function load(configText, nativeOverrides, isTypeScript = false) {
   const { context, logs } = makeContext(nativeOverrides);
   vm.runInContext("var __module = { exports: {} }; var __finickyExports = {};", context);
-  const prepared = context.__router.prepareSource(configText);
+  const prepared = context.__router.prepareSource(configText, isTypeScript);
   vm.runInContext(prepared, context, { filename: "finicky.js" });
   const result = JSON.parse(context.__router.useConfig(context.__finickyExports, context.__module));
   return {
@@ -403,4 +404,119 @@ test("古い書き方の url.url / url.urlString / opener", () => {
   `);
   assert.equal(route("https://a.com/", { name: "Mail", bundleId: "com.apple.mail", path: "/System/Applications/Mail.app" }).browser.name, "Firefox");
   assert.ok(logs.filter((entry) => entry.level === "warning").length >= 3);
+});
+
+const TS_CONFIG = `import type {
+  BrowserHandler,
+  FinickyConfig,
+} from "/Applications/Finicky.app/Contents/Resources/finicky.d.ts";
+
+type Profile = "仕事" | "個人";
+interface Rule { host: string; profile: Profile }
+
+const rules: Rule[] = [{ host: "github.com", profile: "仕事" }];
+
+const handler: BrowserHandler = {
+  match: (url: URL, { opener }) => {
+    return url.host.includes("workplace");
+  },
+  browser: "Firefox",
+};
+
+function byRule(url: URL): Rule | undefined {
+  return rules.find((rule: Rule) => rule.host === url.hostname);
+}
+
+export default {
+  defaultBrowser: "Safari",
+  rewrite: [
+    { match: (url: URL) => url.protocol === "http:", url: (url: URL): URL => { url.protocol = "https"; return url; } },
+  ],
+  handlers: [
+    handler,
+    {
+      match: (url: URL, { opener }: { opener: { bundleId: string } | null }): boolean =>
+        opener?.bundleId === "com.tinyspeck.slackmacgap",
+      browser: { name: "Google Chrome", profile: "仕事" } as const,
+    },
+    {
+      match: (url: URL) => byRule(url) !== undefined,
+      browser: (url: URL) => "Google Chrome:" + byRule(url)!.profile,
+    },
+  ],
+} satisfies FinickyConfig;
+`;
+
+test("TypeScript の設定を読める", () => {
+  const { result, route } = load(TS_CONFIG, undefined, true);
+  assert.deepEqual(result.problems, []);
+  assert.equal(route("https://workplace.example.com/").browser.name, "Firefox");
+  const slack = route("https://a.com/", { name: "Slack", bundleId: "com.tinyspeck.slackmacgap", path: "" });
+  assert.equal(slack.browser.profile, "仕事");
+  const gh = route("http://github.com/x");
+  assert.equal(gh.url, "https://github.com/x");
+  assert.equal(gh.browser.name, "Google Chrome");
+  assert.equal(gh.browser.profile, "仕事");
+  assert.equal(route("https://other.com/").browser.name, "Safari");
+});
+
+test("TypeScript の型を外しても行と桁はずれない", () => {
+  const { context } = makeContext();
+  const stripped = context.__router.stripTypeScript(TS_CONFIG);
+  assert.equal(stripped.length, TS_CONFIG.length);
+  assert.deepEqual(
+    stripped.split("\n").map((line) => line.length),
+    TS_CONFIG.split("\n").map((line) => line.length)
+  );
+});
+
+test("型のない JavaScript は TypeScript として読んでも変わらない", () => {
+  const { context } = makeContext();
+  for (const file of ["runtime.js", "runtime.test.mjs", "../examples/finicky.js"]) {
+    const text = fs.readFileSync(path.join(here, file), "utf8");
+    assert.equal(context.__router.stripTypeScript(text), text, file);
+  }
+});
+
+test("enum など実行時の意味を持つ書き方は、行番号つきのエラーにする", () => {
+  const { context } = makeContext();
+  assert.throws(() => context.__router.stripTypeScript("const a = 1;\nenum Color { Red }"), /2 行目.*enum/);
+});
+
+test("node の型外し（stripTypeScriptTypes）と同じ結果になる", { skip: typeof nodeModule.stripTypeScriptTypes !== "function" }, () => {
+  const { context } = makeContext();
+  const samples = [
+    TS_CONFIG,
+    "const a: number = 1; const f = (x: string, {o}: {o?: number}): boolean => !!x;",
+    "type A = string | number;\nconst x = 1;",
+    "export type T = {\n  a: 1;\n  b: (x: string) => void;\n};\nexport interface J { k: string }\nexport default 1;",
+    "const f = function name(a: string, b?: number): void { return; }",
+    "const o = { m(a: string): boolean { return true; }, n: (u: URL): string | null => null }",
+    "let z = (x as any).y; let w = q!.r; const c = [1] as const;",
+    "const list: Array<string> = []; const m: Map<string, Map<string, number>> = new Map<string, Map<string, number>>();",
+    "const r = /a:b/.test('x') ? 1 : 2; const t = `${1}:${2}`;",
+    "function g(this: Window, x: number = 3 ? 1 : 2, ...rest: string[]): x is number { return true }",
+    "const cb = (f: (a: string, b: number) => boolean, g: () => void) => f('a', 1);",
+    "try { x() } catch (e: unknown) { console.log(e as Error) }",
+    "const v = cond ? fn(a) : { b: 1 }; const w2 = cond ? (a) : b;",
+    "const keys = Object.keys(obj) as Array<keyof typeof obj>;",
+    "let n!: number; n = 1;",
+    "const b = { name: 'x' } as const satisfies { name: string };",
+    "import { type A, b } from './x';",
+    "const fn2 = async (u: URL): Promise<boolean> => true;",
+    "switch (x) { case 'a': y = b ? c : d; break; default: z(); }",
+    "const f3 = () => ({ a: 1, b: c ? d : e });",
+    "const x2 = y as unknown as string; new Promise<void>((resolve) => resolve());",
+  ];
+  const original = process.emitWarning;
+  process.emitWarning = () => {};
+  try {
+    for (const sample of samples) {
+      // node は全角文字を消した跡を U+2002 で埋めるので、普通の空白に直して比べる
+      const expected = nodeModule.stripTypeScriptTypes(sample).replace(/\u2002/g, " ");
+      assert.equal(context.__router.stripTypeScript(sample), expected, sample);
+    }
+  } finally {
+    process.emitWarning = original;
+  }
 });
