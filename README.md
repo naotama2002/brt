@@ -1,4 +1,4 @@
-# __REPO__ — ブラウザ振り分け（BrowserRouter）
+# brt — ブラウザ振り分け（BrowserRouter）
 
 Finicky を置き換えるための、自作の macOS メニューバーアプリです。
 リンクを開くと、URL や開いたアプリに応じて決めたブラウザ（とプロファイル）で開きます。
@@ -29,8 +29,8 @@ Finicky を置き換えるための、自作の macOS メニューバーアプ�
 必要なもの: macOS 14 以降、Xcode（またはコマンドラインツール）の Swift 5.10 以降。
 
 ```bash
-git clone https://github.com/naotama2002/__REPO__.git
-cd __REPO__
+git clone https://github.com/naotama2002/brt.git
+cd brt
 swift test                          # 中核部分のテスト
 INSTALL=1 ./scripts/build-app.sh    # ビルドして ~/Applications に入れて起動
 ```
