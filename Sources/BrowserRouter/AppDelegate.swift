@@ -194,6 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         var finalURL = urlString
         var rule: String
         var problems: [String] = []
+        var rewritten = false
 
         if engine.isLoaded {
             do {
@@ -201,6 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 target = outcome.browser
                 finalURL = outcome.url
                 rule = Self.ruleDescription(outcome)
+                rewritten = !outcome.rewrites.isEmpty
                 if let error = outcome.error {
                     problems.append("ルールでエラー: \(error)")
                 }
@@ -238,7 +240,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             finalURL: finalURL,
             browser: target.displayName,
             rule: rule,
-            problem: problems.isEmpty ? nil : problems.joined(separator: "\n")
+            problem: problems.isEmpty ? nil : problems.joined(separator: "\n"),
+            rewritten: rewritten
         )
         activity.add(record)
         for problem in problems {
