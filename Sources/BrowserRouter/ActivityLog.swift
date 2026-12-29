@@ -11,6 +11,8 @@ struct RouteRecord: Identifiable, Equatable {
     let browser: String
     let rule: String
     let problem: String?
+    /// rewrite で URL を書き換えたか（末尾の / を足しただけ、などは含まない）。
+    let rewritten: Bool
 }
 
 /// 最近の振り分けと、設定の console.log などを覚えておく。
@@ -46,7 +48,7 @@ final class ActivityLog: ObservableObject {
             text += "、送り元 \(opener)"
         }
         text += "）"
-        if record.originalURL != record.finalURL {
+        if record.rewritten {
             text += "　元の URL: \(record.originalURL)"
         }
         add(LogEntry(date: record.date, level: .info, message: text))

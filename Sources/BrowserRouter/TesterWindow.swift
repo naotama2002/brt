@@ -173,6 +173,29 @@ final class TesterModel: ObservableObject {
     }
 }
 
+/// ログの1行。時刻と種類は左に固定し、本文は残りの幅で折り返す。
+struct LogLineView: View {
+    let entry: LogEntry
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(TesterView.timeFormatter.string(from: entry.date))
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            Text(entry.level.label)
+                .foregroundStyle(TesterView.color(for: entry.level))
+                .frame(width: 56, alignment: .leading)
+            Text(entry.message)
+                .foregroundStyle(entry.level == .debug ? Color.secondary : Color.primary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(.system(.callout, design: .monospaced))
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct TesterView: View {
     @ObservedObject var model: TesterModel
     @ObservedObject var app: AppDelegate
@@ -381,7 +404,7 @@ struct TesterView: View {
         }
     }
 
-    private static let timeFormatter: DateFormatter = {
+    static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm:ss.SSS"
         return formatter
@@ -409,34 +432,25 @@ struct TesterView: View {
             }
 
             ScrollViewReader { proxy in
-                ScrollView([.vertical, .horizontal]) {
-                    LazyVStack(alignment: .leading, spacing: 2) {
+                // 縦だけに流し、長い行は折り返す（横にもスクロールさせると、長い行の時刻が左に隠れたり、
+                // 行の高さの見積もりが狂って大きな空白ができたりするため）
+                ScrollView(.vertical) {
+                    LazyVStack(alignment: .leading, spacing: 3) {
                         let messages = visibleMessages
                         if messages.isEmpty {
                             Text("まだログはありません。リンクを開くと、ここに流れます。")
                                 .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         ForEach(messages) { entry in
-                            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                Text(Self.timeFormatter.string(from: entry.date))
-                                    .foregroundStyle(.secondary)
-                                Text(entry.level.label)
-                                    .foregroundStyle(Self.color(for: entry.level))
-                                    .frame(width: 56, alignment: .leading)
-                                Text(entry.message)
-                                    .foregroundStyle(entry.level == .debug ? Color.secondary : Color.primary)
-                                    .fixedSize(horizontal: true, vertical: false)
-                            }
-                            .font(.system(.callout, design: .monospaced))
-                            .textSelection(.enabled)
-                            .id(entry.id)
+                            LogLineView(entry: entry)
+                                .id(entry.id)
                         }
                         Color.clear
                             .frame(height: 1)
                             .id("bottom")
                     }
                     .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .background(Color(nsColor: .textBackgroundColor))
                 .border(Color(nsColor: .separatorColor))
