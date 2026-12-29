@@ -97,7 +97,9 @@ final class RouterEngineTests: XCTestCase {
         host.keys = ModifierKeys()
         host.running = ["Arc"]
         let arc = try engine.route(url: "https://a.com/", opener: nil).browser
-        XCTAssertEqual(arc.appType, .bundleId)
+        // オブジェクトで書いて appType を省くと、Finicky と同じく「アプリ名」として扱う
+        XCTAssertEqual(arc.appType, .appName)
+        XCTAssertEqual(arc.name, "company.thebrowser.Browser")
         XCTAssertEqual(arc.openInBackground, true)
 
         host.running = []

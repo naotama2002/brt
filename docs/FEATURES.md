@@ -38,7 +38,7 @@ Finicky v4（4.2 の安定版と、4.3・4.4 の試験版）の機能を一通�
 | match: 配列（どれかに当てはまれば） | ○ |
 | browser: アプリ名 / バンドル ID / アプリの場所（`~` 可） | ○（自動で見分ける） |
 | browser: `"Google Chrome:プロファイル名"` | ○ |
-| browser: `{ name, appType, profile, openInBackground, args }` | ○ |
+| browser: `{ name, appType, profile, openInBackground, args }` | ○（appType を省くとアプリ名として扱う。Finicky と同じ） |
 | browser: 関数で返す | ○ |
 | browser: `null`（何も開かない） | ○ |
 | rewrite の url: 文字列 / URL / 関数 / 古いオブジェクト形式 | ○ |
