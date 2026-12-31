@@ -1,20 +1,16 @@
 name: build
 
 on:
-  # main への push と、プルリクエストのときに動かす。
-  # ブランチへの push でも動かすと、プルリクエストで同じビルドが2つ走り、片方が順番待ちのまま
-  # 取り消されると、プルリクエストに失敗の印が残るため。
+  # push のときだけ動かす（どのブランチでも）。
+  # pull_request も入れると、プルリクエストのブランチへの push で同じビルドが2つ走るため。
   push:
-    branches: [main]
-  pull_request:
-  workflow_dispatch:
 
 permissions:
   contents: read
 
-# 同じブランチ・プルリクエストで新しく push したら、古いビルドは止める
+# 同じブランチで新しく push したら、古いビルドは止める
 concurrency:
-  group: build-${{ github.event.pull_request.number || github.ref }}
+  group: build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -22,7 +18,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: 外部通信のコードがないか確認
         run: ./scripts/check-no-network.sh
@@ -56,7 +52,7 @@ jobs:
 
       - name: ログを残す
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: logs
           path: |
